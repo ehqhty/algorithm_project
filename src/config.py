@@ -54,27 +54,27 @@ RAW_DATA_FILENAMES: dict[str, str] = {
 # 시연 및 발표용 추천 프리셋 (출퇴근 혼잡 시간대 우회 효과가 뚜렷한 구간)
 DEMO_ROUTE_PRESETS: list[dict[str, object]] = [
     {
-        "label": "출근길 지옥철 회피 (신도림 → 잠실)",
-        "start": "신도림",
-        "goal": "잠실",
+        "label": "출근길 도심 우회 (잠실 → 종로3가)",
+        "start": "잠실",
+        "goal": "종로3가",
         "day_type": "평일",
         "time_slot": "08:00",
         "alpha": 1.2,
     },
     {
-        "label": "강남권 퇴근길 우회 (강남 → 여의도)",
-        "start": "강남",
-        "goal": "여의도",
+        "label": "퇴근길 2호선 회피 (잠실 → 홍대입구)",
+        "start": "잠실",
+        "goal": "홍대입구",
         "day_type": "평일",
         "time_slot": "18:30",
         "alpha": 1.2,
     },
     {
-        "label": "도심 출근길 비교 (사당 → 시청)",
-        "start": "사당",
-        "goal": "시청",
+        "label": "출근길 남북 쾌적 직통 (노원 → 사당)",
+        "start": "노원",
+        "goal": "사당",
         "day_type": "평일",
         "time_slot": "08:00",
-        "alpha": 1.5,
+        "alpha": 1.2,
     },
 ]
