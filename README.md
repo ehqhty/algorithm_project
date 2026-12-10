@@ -41,7 +41,7 @@
 ```bash
 # 1. 저장소 클론
 git clone https://github.com/ehqhty/algorithm_project.git
-cd cd algorithm_project
+cd algorithm_project
 
 # 2. 가상환경 생성 및 활성화 (권장)
 python -m venv venv
