@@ -66,7 +66,7 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
         * math.cos(math.radians(lat2))
         * math.sin(d_lng / 2.0) ** 2
     )
-    return 2.0 * earth_radius_km * math.asin(math.sqrt(a))
+    return 2.0 * earth_radius_km * math.asin(min(1.0, math.sqrt(a)))
 
 
 def heuristic_minutes(

@@ -328,10 +328,18 @@ def main() -> None:
             if shortest["path"] != comfort["path"]:
                 cong_diff = round(shortest["avg_congestion"] - comfort["avg_congestion"], 1)
                 time_diff = round(comfort["total_time"] - shortest["total_time"], 1)
-                st.success(
-                    f"✨ **쾌적 우회 경로 발견!** 소요시간은 **{time_diff:+.1f}분** 차이로, "
-                    f"평균 혼잡도를 **{cong_diff:.1f}%p 절감**할 수 있습니다."
-                )
+                if cong_diff > 0:
+                    st.success(
+                        f"✨ **쾌적 우회 경로 발견!** 소요시간은 **{time_diff:+.1f}분** 차이로, "
+                        f"평균 혼잡도를 **{cong_diff:.1f}%p 절감**할 수 있습니다."
+                    )
+                else:
+                    max_diff = round(shortest["max_congestion"] - comfort["max_congestion"], 1)
+                    extra = f" (최대 혼잡도 {max_diff:.1f}%p 완화)" if max_diff > 0 else ""
+                    st.info(
+                        f"🔀 **혼잡도 가중치 기반 대안 경로 탐색됨** — 소요시간 **{time_diff:+.1f}분** 차이로 "
+                        f"총 쾌적 비용이 더 낮은 경로를 선택했습니다{extra}."
+                    )
             elif alpha == 0.0:
                 st.info("혼잡도 회피 강도(α)가 0.0이므로 일반 최단 시간 경로와 동일하게 탐색됩니다.")
             else:
@@ -529,10 +537,16 @@ def main() -> None:
                 st.error("선택한 출발역들의 공통 도달 가능 중간역을 찾지 못했습니다.")
             else:
                 if rec_result["auto_expanded"]:
-                    st.info(
-                        f"설정한 {max_stops}정거장 이내 교집합 후보가 부족해 "
-                        f"탐색 반경을 **{rec_result['used_max_stops']}정거장**으로 자동 확장했습니다."
-                    )
+                    if rec_result["used_max_stops"] >= rec_result["total_stations"]:
+                        st.info(
+                            f"설정한 {max_stops}정거장 이내 교집합 후보가 부족해 "
+                            f"탐색 범위를 **전체 역 대상**으로 자동 확장했습니다."
+                        )
+                    else:
+                        st.info(
+                            f"설정한 {max_stops}정거장 이내 교집합 후보가 부족해 "
+                            f"탐색 반경을 **{rec_result['used_max_stops']}정거장**으로 자동 확장했습니다."
+                        )
 
                 # BFS 필터링 효과 요약 지표
                 total_st = rec_result["total_stations"]

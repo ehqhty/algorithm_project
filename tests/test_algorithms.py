@@ -7,7 +7,14 @@ from __future__ import annotations
 
 import unittest
 
-from src.data_loader import load_subway_network
+import pandas as pd
+
+from src.config import MAX_SUBWAY_SPEED_KM_PER_MIN
+from src.data_loader import (
+    _raise_if_corrupted,
+    load_subway_network,
+    normalize_line_name,
+)
 from src.meeting_engine import (
     bfs_min_stops,
     bfs_reachable_within,
@@ -15,7 +22,12 @@ from src.meeting_engine import (
     recommend_meeting_stations,
 )
 from src.models import MeetingCandidate
-from src.routing_engine import astar_route, compare_routing_modes, dijkstra_route
+from src.routing_engine import (
+    astar_route,
+    compare_routing_modes,
+    dijkstra_route,
+    haversine_km,
+)
 
 
 class TestSubwayAlgorithms(unittest.TestCase):
@@ -145,6 +157,112 @@ class TestSubwayAlgorithms(unittest.TestCase):
         # 정렬 단조 증가 확인
         max_times = [item["max_time"] for item in rec["recommendations"]]
         self.assertEqual(max_times, sorted(max_times))
+
+    def test_line2_and_branch_topology_and_distances(self) -> None:
+        """2호선 본선/지선 거리, 지선 분절, 5호선 분기, 6호선 응암순환 토폴로지 검증"""
+        if self.network.data_source_mode != "public_csv":
+            self.skipTest("공공데이터 CSV 모드에서만 실제 역간거리·지선 분절 검증")
+
+        g = self.network.graph
+        # 2호선 본선 (이전역->현재역 기준 거리)
+        self.assertAlmostEqual(g["2호선_합정"]["2호선_당산"]["distance_km"], 2.0, places=2)
+        self.assertAlmostEqual(g["2호선_당산"]["2호선_영등포구청"]["distance_km"], 1.1, places=2)
+        self.assertAlmostEqual(g["2호선_시청"]["2호선_을지로입구"]["distance_km"], 0.7, places=2)
+        self.assertAlmostEqual(g["2호선_시청"]["2호선_충정로"]["distance_km"], 1.1, places=2)
+
+        # 2호선 지선 분절 및 거리 (현재역->다음역 기준)
+        self.assertNotIn("2호선_성수", g["2호선_을지로입구"])
+        self.assertNotIn("2호선_신도림", g["2호선_신설동"])
+        self.assertAlmostEqual(g["2호선_성수"]["2호선_용답"]["distance_km"], 1.2, places=2)
+        self.assertAlmostEqual(g["2호선_용두"]["2호선_신설동"]["distance_km"], 1.2, places=2)
+        self.assertAlmostEqual(g["2호선_신정네거리"]["2호선_까치산"]["distance_km"], 1.4, places=2)
+
+        # 5호선 분기 (강동에서 하남선/마천선 분기, 하남검단산↔방화 오연결 방지)
+        self.assertNotIn("5호선_방화", g["5호선_하남검단산"])
+        self.assertIn("5호선_길동", g["5호선_강동"])
+        self.assertIn("5호선_둔촌동", g["5호선_강동"])
+
+        # 6호선 응암순환 보정 (구산↔새절 제거, 구산↔응암↔새절 연결)
+        self.assertNotIn("6호선_새절", g["6호선_구산"])
+        self.assertIn("6호선_구산", g["6호선_응암"])
+        self.assertIn("6호선_새절", g["6호선_응암"])
+
+    def test_astar_admissibility_all_edges(self) -> None:
+        """전체 간선에서 직선거리 휴리스틱이 실제 소요시간 이하(Admissible)인지 검증"""
+        g = self.network.graph
+        meta = self.network.station_meta
+        for u, nbrs in g.items():
+            for v, edge in nbrs.items():
+                if u >= v:
+                    continue
+                dist_km = haversine_km(
+                    meta[u]["lat"], meta[u]["lng"],
+                    meta[v]["lat"], meta[v]["lng"],
+                )
+                h_min = dist_km / MAX_SUBWAY_SPEED_KM_PER_MIN
+                self.assertLessEqual(
+                    h_min,
+                    edge["time"],
+                    msg=f"A* 휴리스틱 허용성 위반: {u} <-> {v} (h={h_min:.3f} > time={edge['time']})",
+                )
+
+    def test_invalid_station_and_corrupted_csv_handling(self) -> None:
+        """미존재 역 조회 경계값, 손상 CSV 감지 및 호선 정규화 검증"""
+        d_bad = dijkstra_route(self.network, "없는역A", "강남", "평일", "08:00")
+        a_bad = astar_route(self.network, "강남", "없는역B", "평일", "08:00")
+        b_bad = bfs_min_stops(self.network, "없는역A", "강남")
+        m_bad = recommend_meeting_stations(
+            self.network, ["없는역A", "강남"], "평일", "08:00"
+        )
+        self.assertFalse(d_bad["found"])
+        self.assertFalse(a_bad["found"])
+        self.assertFalse(b_bad["found"])
+        self.assertEqual(m_bad["recommendations"], [])
+
+        ok_df = pd.DataFrame({"호선": ["2호선"], "역명": ["강남"]})
+        _raise_if_corrupted(ok_df, "ok.csv")
+
+        bad_df = pd.DataFrame({"호선": ["2호선"], "역명": ["강\ufffd"]})
+        with self.assertRaises(ValueError):
+            _raise_if_corrupted(bad_df, "bad.csv")
+
+        self.assertEqual(normalize_line_name("02호선"), "2호선")
+        self.assertEqual(normalize_line_name(2), "2호선")
+        self.assertEqual(normalize_line_name("인천1호선"), "인천1호선")
+        self.assertEqual(normalize_line_name("10호선"), "10호선")
+
+    def test_meeting_station_no_destination_transfer_penalty(self) -> None:
+        """약속 중간역(환승역) 집계 시 각 참여자별 최단 플랫폼을 선택해 불필요한 환승 페널티가 없는지 검증"""
+        rec = recommend_meeting_stations(
+            self.network,
+            start_names=["강남", "서울역"],
+            day_type="평일",
+            time_slot="14:00",
+            max_stops=20,
+            alpha=0.0,
+            top_k=len(self.network.name_to_nodes),
+        )
+        sadang = next(
+            (item for item in rec["recommendations"] if item["station_name"] == "사당"),
+            None,
+        )
+        self.assertIsNotNone(sadang)
+        assert sadang is not None
+        self.assertIn("2호선", sadang["line"])
+        self.assertIn("4호선", sadang["line"])
+        for info in sadang["per_person"].values():
+            self.assertEqual(info["transfers"], 0)
+
+    def test_bfs_zero_one_transfer_handling(self) -> None:
+        """0-1 BFS 기반 최소 정거장 탐색 및 반경 필터링의 환승(0단계) 처리 검증"""
+        res = bfs_min_stops(self.network, "강남", "고속터미널")
+        self.assertTrue(res["found"])
+        self.assertEqual(res["stops"], 2)
+        self.assertEqual(res["transfers"], 1)
+
+        reachable = bfs_reachable_within(self.network, "교대", max_stops=1)
+        self.assertIn("강남", reachable)
+        self.assertIn("고속터미널", reachable)
 
 
 if __name__ == "__main__":

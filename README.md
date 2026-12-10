@@ -54,3 +54,4 @@ python -m unittest discover -s tests -v
 
 # 5. Streamlit 웹 프로토타입 실행
 streamlit run app.py
+```

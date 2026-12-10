@@ -65,7 +65,7 @@ def _raise_if_corrupted(df: pd.DataFrame, filepath: str | Path) -> None:
     """한글이 '�'(U+FFFD)로 덮어써진 손상 파일을 감지하여 명확한 오류 발생"""
     bad_char = "\ufffd"
     header_bad = any(bad_char in str(c) for c in df.columns)
-    sample = df.head(200).select_dtypes(include="object")
+    sample = df.head(200).select_dtypes(include=["object", "string"])
     cell_bad = any(
         sample[col].astype(str).str.contains(bad_char, regex=False).any()
         for col in sample.columns
@@ -116,7 +116,7 @@ def normalize_line_name(raw_line: object) -> str:
     if pd.isna(raw_line):
         return ""
     text = str(raw_line).strip()
-    match = re.search(r"([1-8])", text)
+    match = re.fullmatch(r"0*([1-8])(?:호선)?", text)
     if match:
         return f"{int(match.group(1))}호선"
     return text
@@ -320,6 +320,7 @@ def build_subway_graph(
         prev_node: str | None = None
         prev_dist: float | None = None
         prev_was_new = False
+        in_line2_branch = False
         seen_in_line: set[str] = set()
         line_row_idx = 0
 
@@ -336,6 +337,7 @@ def build_subway_graph(
                 prev_node = None
                 prev_dist = None
                 prev_was_new = False
+                in_line2_branch = False
                 line_row_idx = 0
 
             curr_dist: float | None = None
@@ -347,6 +349,8 @@ def build_subway_graph(
 
             curr_node = _register_node(line, name)
             curr_is_new = curr_node not in seen_in_line
+            if line == "2호선" and not curr_is_new:
+                in_line2_branch = True
 
             # 지선 종착역(NaN/0.0) 및 새 지선 시작점(예: 2호선 을지로입구 -> 성수) 분절 처리
             should_connect = True
@@ -360,8 +364,9 @@ def build_subway_graph(
                 should_connect = False
 
             if should_connect and prev_node is not None:
-                # 1호선은 '이전역→현재역' 거리(첫 행 0.0), 2~8호선은 '현재역→다음역' 거리(끝 행 NaN)
-                if line == "1호선":
+                # 1호선 및 2호선 본선(시청~을지로입구)은 '이전역→현재역' 거리(curr_dist),
+                # 2호선 지선(성수·신정지선) 및 3~8호선은 '현재역→다음역' 거리(prev_dist) 사용
+                if line == "1호선" or (line == "2호선" and not in_line2_branch):
                     d_km = curr_dist if (curr_dist is not None and curr_dist > 0) else 1.0
                 else:
                     d_km = (
@@ -383,9 +388,9 @@ def build_subway_graph(
             prev_was_new = curr_is_new
             line_row_idx += 1
 
-        # 2호선 본선 순환 연결 보장 (을지로입구 <-> 시청, 0.8km)
+        # 2호선 본선 순환 연결 보장 (을지로입구 <-> 시청, 0.7km)
         if "2호선_을지로입구" in graph and "2호선_시청" in graph:
-            _add_edge("2호선_을지로입구", "2호선_시청", distance_km_to_minutes(0.8), 0.8, is_transfer=False)
+            _add_edge("2호선_을지로입구", "2호선_시청", distance_km_to_minutes(0.7), 0.7, is_transfer=False)
 
         # 6호선 응암순환선 보정 (구산↔새절 제거, 구산↔응암↔새절 연결)
         if "6호선_구산" in graph and "6호선_새절" in graph and "6호선_응암" in graph:

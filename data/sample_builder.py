@@ -50,6 +50,7 @@ STATION_COORDS: dict[str, tuple[float, float]] = {
     "성수": (37.5446, 127.0560),
     "왕십리": (37.5615, 127.0377),
     "동대문역사문화공원": (37.5651, 127.0079),
+    "을지로4가": (37.5669, 126.9980),
     "을지로3가": (37.5663, 126.9910),
     # 3호선 주요역
     "불광": (37.6105, 126.9299),
@@ -72,7 +73,6 @@ STATION_COORDS: dict[str, tuple[float, float]] = {
     "삼각지": (37.5348, 126.9731),
     "이촌": (37.5223, 126.9743),
     "동작": (37.5029, 126.9793),
-    "총신대입구(이수)": (37.4867, 126.9822),
     # 5호선 주요역
     "김포공항": (37.5624, 126.8012),
     "까치산": (37.5318, 126.8467),
@@ -127,7 +127,7 @@ LINE_SEQUENCES: dict[str, list[str]] = {
     ],
     "5호선": [
         "김포공항", "까치산", "영등포구청", "신길", "여의도",
-        "공덕", "충정로", "광화문", "종로3가", "을지로3가",
+        "공덕", "충정로", "광화문", "종로3가", "을지로4가",
         "동대문역사문화공원", "왕십리", "군자", "천호", "올림픽공원",
     ],
     "6호선": [
@@ -217,7 +217,7 @@ def _approx_distance_km(lat1: float, lng1: float, lat2: float, lng2: float) -> f
         * math.cos(math.radians(lat2))
         * math.sin(d_lng / 2) ** 2
     )
-    return 2 * radius * math.asin(math.sqrt(a))
+    return 2 * radius * math.asin(min(1.0, math.sqrt(a)))
 
 
 def _time_slot_profile(day_type: str, time_slot: str) -> float:

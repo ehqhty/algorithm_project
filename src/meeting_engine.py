@@ -26,8 +26,8 @@ def bfs_min_stops(
     goal_name: str,
 ) -> BFSRouteResult:
     """
-    너비 우선 탐색(BFS) 기반 최소 정거장 경로 탐색
-    - 모든 간선의 가중치를 동일(1단계)하게 두고 큐(FIFO)를 이용해 가까운 정거장부터 레벨 순 탐색
+    너비 우선 탐색(BFS) 기반 최소 정거장 경로 탐색 (0-1 BFS)
+    - 일반 이동 간선은 가중치 +1(append), 환승 간선은 정거장 수 증가 0(appendleft)으로 처리해 실제 정거장 수 최소화
     - 시간 복잡도: O(V + E)
     """
     t0 = time.perf_counter()
@@ -54,13 +54,16 @@ def bfs_min_stops(
             "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 3),
         }
 
-    # 자료구조: 큐 (collections.deque) — 선입선출(FIFO) 레벨 탐색
+    # 자료구조: 큐 (collections.deque) — 0-1 BFS 양방향 덱 (환승 0단계, 일반 이동 +1단계)
     queue: deque[str] = deque()
     # 자료구조: 해시 테이블 (dict) — 방문 여부 및 경로 역추적용 부모 노드 저장
     parent: dict[str, str | None] = {}
+    dist: dict[str, int] = {}
+    settled: set[str] = set()
 
     for s_node in start_nodes:
         parent[s_node] = None
+        dist[s_node] = 0
         queue.append(s_node)
 
     visited_count = 0
@@ -69,16 +72,27 @@ def bfs_min_stops(
     # 최소정거장탐색: 너비 우선 탐색 (BFS)
     while queue:
         u = queue.popleft()
+        if u in settled:
+            continue
+        settled.add(u)
         visited_count += 1
 
         if u in goal_nodes:
             reached_goal = u
             break
 
-        for v in network.graph.get(u, {}):
-            if v not in parent:
+        u_dist = dist[u]
+        for v, edge in network.graph.get(u, {}).items():
+            # 환승 간선은 정거장 수 증가 0(appendleft), 일반 이동은 +1(append) — 0-1 BFS
+            step_cost = 0 if edge["is_transfer"] else 1
+            next_dist = u_dist + step_cost
+            if next_dist < dist.get(v, 10**9):
+                dist[v] = next_dist
                 parent[v] = u
-                queue.append(v)
+                if step_cost == 0:
+                    queue.appendleft(v)
+                else:
+                    queue.append(v)
 
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
     if reached_goal is None:
@@ -129,31 +143,40 @@ def bfs_reachable_within(
     if not start_nodes:
         return set()
 
-    # 자료구조: 큐 (collections.deque) — (노드ID, 현재까지 이동 정거장 깊이)
-    queue: deque[tuple[str, int]] = deque()
+    # 자료구조: 큐 (collections.deque) — 0-1 BFS 양방향 덱 (환승 0단계, 일반 이동 +1단계)
+    queue: deque[str] = deque()
     # 자료구조: 해시 테이블 (dict) — 노드별 최소 도달 깊이 기록
     depth_map: dict[str, int] = {}
+    settled: set[str] = set()
     reachable_stations: set[str] = {start_name}
 
     for s_node in start_nodes:
         depth_map[s_node] = 0
-        queue.append((s_node, 0))
+        queue.append(s_node)
 
     # 후보역 반경 필터링: 너비 우선 탐색 (BFS)
     while queue:
-        u, depth = queue.popleft()
+        u = queue.popleft()
+        if u in settled:
+            continue
+        settled.add(u)
+        depth = depth_map[u]
         if depth >= max_stops:
             continue
 
         for v, edge in network.graph.get(u, {}).items():
-            # 환승 간선은 정거장 수 증가 없이 동일 깊이 유지
-            next_depth = depth if edge["is_transfer"] else depth + 1
+            # 환승 간선은 정거장 수 증가 없이 동일 깊이 유지 (0-1 BFS)
+            step_cost = 0 if edge["is_transfer"] else 1
+            next_depth = depth + step_cost
             if next_depth <= max_stops and next_depth < depth_map.get(v, 10**9):
                 depth_map[v] = next_depth
                 v_meta = network.station_meta.get(v)
                 if v_meta is not None:
                     reachable_stations.add(v_meta["name"])
-                queue.append((v, next_depth))
+                if step_cost == 0:
+                    queue.appendleft(v)
+                else:
+                    queue.append(v)
 
     return reachable_stations
 
@@ -257,10 +280,11 @@ def recommend_meeting_stations(
 
     candidate_names = _intersect_reachable(used_max_stops)
     if len(candidate_names) < top_k:
-        # 교집합 후보가 너무 적으면 탐색 반경을 자동 확장해 빈 결과 방지
-        used_max_stops = max(max_stops + 12, total_stations)
-        candidate_names = _intersect_reachable(used_max_stops)
+        # 교집합 후보가 부족하면 +10정거장씩 단계적 확장, 끝까지 부족하면 전체 역까지 확장
         auto_expanded = True
+        while len(candidate_names) < top_k and used_max_stops < total_stations:
+            used_max_stops = min(used_max_stops + 10, total_stations)
+            candidate_names = _intersect_reachable(used_max_stops)
 
     # 2단계: 출발자별 다익스트라 비용 계산 및 해시 테이블 집계
     # 동일 역에서 출발하는 인원도 구분할 수 있도록 참여자 라벨 부여
@@ -275,57 +299,69 @@ def recommend_meeting_stations(
             network, s_name, day_type, time_slot, alpha=alpha
         )
 
-    # 자료구조: 해시 테이블 (dict) — {역명: 최적 호선 플랫폼 기준 MeetingCandidate}
+    # 자료구조: 해시 테이블 (dict) — {역명: 각 참여자별 최단 도달 플랫폼 기준 MeetingCandidate}
     candidate_table: dict[str, MeetingCandidate] = {}
 
     for st_name in candidate_names:
-        platform_nodes = network.name_to_nodes.get(st_name, [])
-        best_platform_candidate: MeetingCandidate | None = None
+        platform_nodes = sorted(network.name_to_nodes.get(st_name, []))
+        if not platform_nodes:
+            continue
 
-        for node_id in platform_nodes:
-            per_person: dict[str, PersonTravelInfo] = {}
-            times: list[float] = []
-            congs: list[float] = []
-            reachable_all = True
+        per_person: dict[str, PersonTravelInfo] = {}
+        times: list[float] = []
+        congs: list[float] = []
+        reachable_all = True
 
-            for label, s_name in participant_labels:
+        for label, s_name in participant_labels:
+            # 약속 장소에서는 하차 후 개찰구 밖에서 만나므로, 참여자별 최단 도달 플랫폼을 개별 선택
+            best_target_info: dict[str, float | int] | None = None
+            best_key: tuple[float, float, int] | None = None
+
+            for node_id in platform_nodes:
                 target_info = all_targets_cache[s_name].get(node_id)
                 if target_info is None:
-                    reachable_all = False
-                    break
-                t_val = float(target_info["time"])
-                c_val = float(target_info["avg_congestion"])
-                tr_val = int(target_info["transfers"])
-                times.append(t_val)
-                congs.append(c_val)
-                per_person[label] = {
-                    "start_station": s_name,
-                    "time": t_val,
-                    "avg_congestion": c_val,
-                    "transfers": tr_val,
-                }
+                    continue
+                key = (
+                    float(target_info["time"]),
+                    float(target_info["avg_congestion"]),
+                    int(target_info["transfers"]),
+                )
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best_target_info = target_info
 
-            if not reachable_all or not times:
-                continue
+            if best_target_info is None:
+                reachable_all = False
+                break
 
-            meta = network.station_meta[node_id]
-            curr_candidate: MeetingCandidate = {
-                "station_name": st_name,
-                "node_id": node_id,
-                "line": meta["line"],
-                "max_time": round(max(times), 1),
-                "avg_time": round(sum(times) / len(times), 1),
-                "avg_congestion": round(sum(congs) / len(congs), 1),
-                "per_person": per_person,
+            t_val = float(best_target_info["time"])
+            c_val = float(best_target_info["avg_congestion"])
+            tr_val = int(best_target_info["transfers"])
+            times.append(t_val)
+            congs.append(c_val)
+            per_person[label] = {
+                "start_station": s_name,
+                "time": t_val,
+                "avg_congestion": c_val,
+                "transfers": tr_val,
             }
 
-            if best_platform_candidate is None or _is_better_or_equal(
-                curr_candidate, best_platform_candidate
-            ):
-                best_platform_candidate = curr_candidate
+        if not reachable_all or not times:
+            continue
 
-        if best_platform_candidate is not None:
-            candidate_table[st_name] = best_platform_candidate
+        rep_node_id = platform_nodes[0]
+        rep_line = "/".join(
+            sorted({network.station_meta[nid]["line"] for nid in platform_nodes})
+        )
+        candidate_table[st_name] = {
+            "station_name": st_name,
+            "node_id": rep_node_id,
+            "line": rep_line,
+            "max_time": round(max(times), 1),
+            "avg_time": round(sum(times) / len(times), 1),
+            "avg_congestion": round(sum(congs) / len(congs), 1),
+            "per_person": per_person,
+        }
 
     # 3단계: 분할 정복 병합 정렬(Merge Sort)로 최종 순위 결정
     sorted_candidates = merge_sort_candidates(list(candidate_table.values()))
