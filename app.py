@@ -43,7 +43,8 @@ def _inject_styles() -> None:
 @st.cache_resource(show_spinner="지하철 네트워크 및 혼잡도 데이터를 불러오는 중...")
 def get_network() -> SubwayNetwork:
     """최초 1회만 CSV 전처리 및 그래프·해시 테이블 구축 후 캐싱"""
-    return load_subway_network(raw_dir="data/raw")
+    raw_dir = Path(__file__).resolve().parent / "data" / "raw"
+    return load_subway_network(raw_dir=str(raw_dir))
 
 
 def _extract_line_number(line: str) -> str:
